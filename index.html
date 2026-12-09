@@ -21,10 +21,11 @@ td,th{padding:6px 2px}
 <label for="month">Mese di analisi</label><input id="month" type="month">
 <section><h2>Consumi e rete giornalieri</h2><p>Verde: consumo · Arancio: rete</p><div id="bars"></div></section>
 <section id="dashboard"></section>
+<section><h2>Temperature esterne · Grosseto</h2><p id="weatherStatus" role="status">In attesa di aggiornamento</p><button id="weatherRefresh">Aggiorna temperature</button><p>Fonte: Open-Meteo, dati meteorologici modellizzati (non misure della casa). Le ore sotto zero sono conteggiate sui valori orari.</p></section>
 <section>
 <h2>Storico giornaliero</h2>
 <table>
-<thead><tr><th>Data</th><th>Cons.</th><th>FV</th><th>Rete</th><th>Min °C</th><th>Max °C</th></tr></thead>
+<thead><tr><th>Data</th><th>Cons.</th><th>FV</th><th>Rete</th><th>Min °C</th><th>Media °C</th><th>Max °C</th><th>Ore &lt;0°</th></tr></thead>
 <tbody id="history"></tbody>
 </table>
 <p>Energia in kWh</p>
@@ -57,6 +58,8 @@ Quota fissa €<input id="fixed" type="number" value="20" min="0">
 <script>
 const $=id=>document.getElementById(id);
 let rows=JSON.parse(localStorage.getItem('consumiCasa')||'[]');
+let weather={};try{weather=JSON.parse(localStorage.getItem('consumiCasaWeather')||'{}')}catch{}
+let weatherBusy=false;
 const fmt=n=>n.toLocaleString('it-IT',{maximumFractionDigits:2});
 function render(){
 rows.sort((a,b)=>a.date.localeCompare(b.date));
@@ -73,11 +76,11 @@ $('dashboard').innerHTML=
 $('history').innerHTML='';
 $('bars').replaceChildren();
 let max=Math.max(1,...selected.map(r=>Math.max(r.c,r.g)));
-for(let r of selected){let d=document.createElement('div');d.textContent=r.date+' · '+fmt(r.c)+' / '+fmt(r.g)+' kWh';for(let [v,color] of [[r.c,'#9ee6b7'],[r.g,'#efb36c']]){let b=document.createElement('div');b.style.cssText='height:7px;margin:3px 0;background:'+color+';width:'+100*v/max+'%';d.append(b);}$('bars').append(d);}
+for(let r of selected){let d=document.createElement('div');d.textContent=r.date+' · '+fmt(r.c)+' / '+fmt(r.g)+' kWh'+(weather[r.date]?.avg!=null?' · '+fmt(weather[r.date].avg)+' °C medi':'');for(let [v,color] of [[r.c,'#9ee6b7'],[r.g,'#efb36c']]){let b=document.createElement('div');b.style.cssText='height:7px;margin:3px 0;background:'+color+';width:'+100*v/max+'%';d.append(b);}$('bars').append(d);}
 for(let r of selected){
 let tr=$('history').insertRow();
-for(let k of ['date','c','p','g','lo','hi'])
-tr.insertCell().textContent=r[k]??'—';
+let w=weather[r.date]||{};
+for(let v of [r.date,r.c,r.p,r.g,w.lo??r.lo,w.avg,w.hi??r.hi,w.frost]) tr.insertCell().textContent=typeof v==='number'?fmt(v):v??'—';
 }
 $('cost').textContent=selected.length?
 'Proiezione mensile: € '+fmt(g/selected.length*($('month').value?new Date(Number($('month').value.slice(0,4)),Number($('month').value.slice(5)),0).getDate():31)*Number($('price').value)+Number($('fixed').value)):
@@ -86,6 +89,7 @@ $('cost').textContent=selected.length?
 function save(){
 localStorage.setItem('consumiCasa',JSON.stringify(rows));
 render();
+refreshWeather();
 }
 function valid(r){
 return /^\d{4}-\d{2}-\d{2}$/.test(r.date)&&
@@ -119,7 +123,41 @@ a.href=URL.createObjectURL(new Blob([JSON.stringify(rows)],{type:'application/js
 a.download='consumi-casa.json';
 a.click();
 };
+
+async function refreshWeather(){
+ if(weatherBusy)return;
+ const today=new Intl.DateTimeFormat('sv-SE',{timeZone:'Europe/Rome',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date());
+ const dates=[...new Set(rows.map(r=>r.date).filter(d=>d<today))].sort();
+ if(!dates.length){$('weatherStatus').textContent='Inserisci almeno un giorno di consumi concluso.';return;}
+ weatherBusy=true;$('weatherRefresh').disabled=true;$('weatherStatus').textContent='Scaricamento temperature…';
+ try{
+ const missing=dates.filter(d=>!weather[d]||d>=new Date(Date.now()-10*86400000).toISOString().slice(0,10));
+ const groups={};
+ for(const d of missing)(groups[d.slice(0,7)]??=[]).push(d);
+ let failed=0;
+ for(const ds of Object.values(groups)){
+ const cutoff=new Date(Date.now()-6*86400000).toISOString().slice(0,10);
+ for(const [subset,host] of [[ds.filter(d=>d<cutoff),'https://archive-api.open-meteo.com/v1/archive'],[ds.filter(d=>d>=cutoff),'https://api.open-meteo.com/v1/forecast']]){
+ if(!subset.length)continue;
+ try{
+ const q=new URLSearchParams({latitude:'42.76',longitude:'11.11',start_date:subset[0],end_date:subset.at(-1),hourly:'temperature_2m',timezone:'Europe/Rome'});
+ const res=await fetch(host+'?'+q);if(!res.ok)throw Error('HTTP '+res.status);
+ const data=await res.json();const grouped={};
+ data.hourly.time.forEach((t,i)=>{let v=data.hourly.temperature_2m[i];if(Number.isFinite(v))(grouped[t.slice(0,10)]??=[]).push(v)});
+ for(const d of subset){const v=grouped[d];if(!v||v.length<23){failed++;continue;}weather[d]={lo:Math.min(...v),hi:Math.max(...v),avg:v.reduce((s,x)=>s+x,0)/v.length,frost:v.filter(x=>x<0).length};}
+ }catch{failed+=subset.length;}
+ }
+ }
+ localStorage.setItem('consumiCasaWeather',JSON.stringify(weather));
+ render();
+ $('weatherStatus').textContent=dates.filter(d=>weather[d]).length+' giorni con temperature disponibili su '+dates.length+(failed?' · Alcuni dati non disponibili, riprova.':' · Aggiornato');
+ }catch{$('weatherStatus').textContent='Aggiornamento non riuscito. Riprova.';}
+ finally{weatherBusy=false;$('weatherRefresh').disabled=false;}
+}
+$('weatherRefresh').onclick=refreshWeather;
 render();
+refreshWeather();
+
 </script>
 </body>
 </html>
