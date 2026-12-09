@@ -18,6 +18,8 @@ td,th{padding:6px 2px}
 <body>
 <h1>☀ Consumi Casa</h1>
 <p id="status"></p>
+<label for="month">Mese di analisi</label><input id="month" type="month">
+<section><h2>Consumi e rete giornalieri</h2><p>Verde: consumo · Arancio: rete</p><div id="bars"></div></section>
 <section id="dashboard"></section>
 <section>
 <h2>Storico giornaliero</h2>
@@ -58,9 +60,10 @@ let rows=JSON.parse(localStorage.getItem('consumiCasa')||'[]');
 const fmt=n=>n.toLocaleString('it-IT',{maximumFractionDigits:2});
 function render(){
 rows.sort((a,b)=>a.date.localeCompare(b.date));
-let c=rows.reduce((s,r)=>s+r.c,0);
-let p=rows.reduce((s,r)=>s+r.p,0);
-let g=rows.reduce((s,r)=>s+r.g,0);
+let selected=rows.filter(r=>!$("month").value||r.date.startsWith($("month").value));
+let c=selected.reduce((s,r)=>s+r.c,0);
+let p=selected.reduce((s,r)=>s+r.p,0);
+let g=selected.reduce((s,r)=>s+r.g,0);
 $('status').textContent='Ultimo dato: '+(rows.at(-1)?.date||'nessuno');
 $('dashboard').innerHTML=
 'Consumo totale<br><strong>'+fmt(c)+' kWh</strong><hr>'+
@@ -68,13 +71,16 @@ $('dashboard').innerHTML=
 'Prelievo rete<br><strong>'+fmt(g)+' kWh</strong><hr>'+
 'Autonomia<br><strong>'+(c?fmt((c-g)/c*100):'—')+'%</strong>';
 $('history').innerHTML='';
-for(let r of rows){
+$('bars').replaceChildren();
+let max=Math.max(1,...selected.map(r=>Math.max(r.c,r.g)));
+for(let r of selected){let d=document.createElement('div');d.textContent=r.date+' · '+fmt(r.c)+' / '+fmt(r.g)+' kWh';for(let [v,color] of [[r.c,'#9ee6b7'],[r.g,'#efb36c']]){let b=document.createElement('div');b.style.cssText='height:7px;margin:3px 0;background:'+color+';width:'+100*v/max+'%';d.append(b);}$('bars').append(d);}
+for(let r of selected){
 let tr=$('history').insertRow();
 for(let k of ['date','c','p','g','lo','hi'])
 tr.insertCell().textContent=r[k]??'—';
 }
-$('cost').textContent=rows.length?
-'Proiezione 31 giorni: € '+fmt(g/rows.length*31*Number($('price').value)+Number($('fixed').value)):
+$('cost').textContent=selected.length?
+'Proiezione mensile: € '+fmt(g/selected.length*($('month').value?new Date(Number($('month').value.slice(0,4)),Number($('month').value.slice(5)),0).getDate():31)*Number($('price').value)+Number($('fixed').value)):
 'Nessun dato disponibile';
 }
 function save(){
@@ -98,7 +104,7 @@ for(let k of ['c','p','g','lo','hi'])
 r[k]=d.get(k)===''?null:Number(d.get(k));
 if(valid(r)){merge(r);save();}
 };
-$('price').oninput=$('fixed').oninput=render;
+$('month').oninput=$('price').oninput=$('fixed').oninput=render;
 $('file').onchange=async e=>{
 try{
 let a=JSON.parse(await e.target.files[0].text());
