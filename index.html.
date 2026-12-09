@@ -1,0 +1,119 @@
+ 
+<!DOCTYPE html>
+<html lang="it">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Consumi Casa</title>
+<style>
+body{font-family:system-ui;background:#102822;color:white;padding:16px;margin:auto;max-width:800px}
+section{background:#203e35;padding:16px;border-radius:16px;margin:12px 0}
+input,button{box-sizing:border-box;width:100%;padding:12px;margin:5px 0;border-radius:8px;border:0;font-size:16px}
+button{background:#9ee6b7;color:#102822;font-weight:bold}
+strong{font-size:26px;color:#9ee6b7}
+table{width:100%;font-size:12px;text-align:right}
+td,th{padding:6px 2px}
+</style>
+</head>
+<body>
+<h1>☀ Consumi Casa</h1>
+<p id="status"></p>
+<section id="dashboard"></section>
+<section>
+<h2>Storico giornaliero</h2>
+<table>
+<thead><tr><th>Data</th><th>Cons.</th><th>FV</th><th>Rete</th><th>Min °C</th><th>Max °C</th></tr></thead>
+<tbody id="history"></tbody>
+</table>
+<p>Energia in kWh</p>
+</section>
+<section>
+<h2>Aggiorna consumi</h2>
+<form id="form">
+Data<input name="date" type="date" required>
+Consumo kWh<input name="c" type="number" step=".01" min="0" required>
+Produzione FV<input name="p" type="number" step=".01" min="0" required>
+Prelievo rete<input name="g" type="number" step=".01" min="0" required>
+Temperatura minima<input name="lo" type="number" step=".1">
+Temperatura massima<input name="hi" type="number" step=".1">
+<button>Salva dati</button>
+</form>
+</section>
+<section>
+<h2>Stima bolletta</h2>
+Costo €/kWh<input id="price" type="number" value="0.25" step=".01" min="0">
+Quota fissa €<input id="fixed" type="number" value="20" min="0">
+<p id="cost"></p>
+</section>
+<section>
+<h2>Importa storico JSON</h2>
+<input id="file" type="file" accept=".json">
+<button id="backup">Esporta backup</button>
+<p>I dati rimangono nel telefono.</p>
+<p>FusionSolar: sincronizzazione non attiva.</p>
+</section>
+<script>
+const $=id=>document.getElementById(id);
+let rows=JSON.parse(localStorage.getItem('consumiCasa')||'[]');
+const fmt=n=>n.toLocaleString('it-IT',{maximumFractionDigits:2});
+function render(){
+rows.sort((a,b)=>a.date.localeCompare(b.date));
+let c=rows.reduce((s,r)=>s+r.c,0);
+let p=rows.reduce((s,r)=>s+r.p,0);
+let g=rows.reduce((s,r)=>s+r.g,0);
+$('status').textContent='Ultimo dato: '+(rows.at(-1)?.date||'nessuno');
+$('dashboard').innerHTML=
+'Consumo totale<br><strong>'+fmt(c)+' kWh</strong><hr>'+
+'Fotovoltaico<br><strong>'+fmt(p)+' kWh</strong><hr>'+
+'Prelievo rete<br><strong>'+fmt(g)+' kWh</strong><hr>'+
+'Autonomia<br><strong>'+(c?fmt((c-g)/c*100):'—')+'%</strong>';
+$('history').innerHTML='';
+for(let r of rows){
+let tr=$('history').insertRow();
+for(let k of ['date','c','p','g','lo','hi'])
+tr.insertCell().textContent=r[k]??'—';
+}
+$('cost').textContent=rows.length?
+'Proiezione 31 giorni: € '+fmt(g/rows.length*31*Number($('price').value)+Number($('fixed').value)):
+'Nessun dato disponibile';
+}
+function save(){
+localStorage.setItem('consumiCasa',JSON.stringify(rows));
+render();
+}
+function valid(r){
+return /^\d{4}-\d{2}-\d{2}$/.test(r.date)&&
+['c','p','g'].every(k=>Number.isFinite(r[k])&&r[k]>=0)&&
+['lo','hi'].every(k=>r[k]==null||Number.isFinite(r[k]));
+}
+function merge(r){
+rows=rows.filter(x=>x.date!==r.date);
+rows.push(r);
+}
+$('form').onsubmit=e=>{
+e.preventDefault();
+let d=new FormData(e.target);
+let r={date:d.get('date')};
+for(let k of ['c','p','g','lo','hi'])
+r[k]=d.get(k)===''?null:Number(d.get(k));
+if(valid(r)){merge(r);save();}
+};
+$('price').oninput=$('fixed').oninput=render;
+$('file').onchange=async e=>{
+try{
+let a=JSON.parse(await e.target.files[0].text());
+if(!Array.isArray(a)||!a.every(valid))throw Error();
+a.forEach(merge);
+save();
+}catch{alert('File non valido');}
+};
+$('backup').onclick=()=>{
+let a=document.createElement('a');
+a.href=URL.createObjectURL(new Blob([JSON.stringify(rows)],{type:'application/json'}));
+a.download='consumi-casa.json';
+a.click();
+};
+render();
+</script>
+</body>
+</html>
