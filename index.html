@@ -58,6 +58,8 @@ Quota fissa €<input id="fixed" type="number" value="20" min="0">
 <script>
 const $=id=>document.getElementById(id);
 let rows=JSON.parse(localStorage.getItem('consumiCasa')||'[]');
+// Published daily reading, with owner consent. Preserve existing local entries.
+if(!rows.some(r=>r.date==='2026-12-09')){rows.push({date:'2026-12-09',c:36.75,p:14.53,g:22.44,lo:null,hi:null});localStorage.setItem('consumiCasa',JSON.stringify(rows));}
 let weather={};try{weather=JSON.parse(localStorage.getItem('consumiCasaWeather')||'{}')}catch{}
 let weatherBusy=false;
 const fmt=n=>n.toLocaleString('it-IT',{maximumFractionDigits:2});
